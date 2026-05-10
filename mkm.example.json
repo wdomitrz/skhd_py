@@ -1,0 +1,57 @@
+{
+  "hotload": true,
+  "blacklist": [
+    "Terminal",
+    "com.apple.Terminal"
+  ],
+  "modes": {
+    "default": {
+      "capture": false
+    },
+    "launcher": {
+      "capture": true,
+      "on_enter": "echo launcher mode"
+    }
+  },
+  "bindings": [
+    {
+      "keys": "cmd - return",
+      "command": "open -na /Applications/Terminal.app"
+    },
+    {
+      "keys": "cmd + shift - return",
+      "command": "open -na /Applications/kitty.app"
+    },
+    {
+      "keys": "cmd - x",
+      "set_mode": "launcher"
+    },
+    {
+      "mode": "launcher",
+      "keys": "esc",
+      "set_mode": "default"
+    },
+    {
+      "keys": "ctrl + alt - h",
+      "passthrough": true,
+      "command": "say hotkey"
+    },
+    {
+      "keys": "cmd - n",
+      "applications": {
+        "kitty": "echo hello kitty",
+        "qutebrowser": "echo hello qutebrowser",
+        "terminal": "~",
+        "*": "echo hello everyone"
+      }
+    },
+    {
+      "keys": "cmd + alt - v",
+      "text": "typed by mkm"
+    },
+    {
+      "keys": "cmd + alt - c",
+      "key": "cmd-c"
+    }
+  ]
+}

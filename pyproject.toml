@@ -25,6 +25,19 @@ ignore = [
 ]
 extend-select = ["I"]
 
+[tool.ruff]
+exclude = [
+    "pynput",
+    "pyobjc",
+    "skhd",
+    "template.py",
+]
+
 [tool.pyright]
 typeCheckingMode = "strict"
-exclude = []
+exclude = [
+    "pynput",
+    "pyobjc",
+    "skhd",
+    "template.py",
+]
