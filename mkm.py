@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 ################################################################
 # Copyright (c) 2026 Witalis Domitrz <witekdomitrz@gmail.com>
 # AGPL License
@@ -7,12 +7,12 @@
 # /// script
 # dependencies = [
 #   "pynput",
-#   "typer",
 # ]
 # ///
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import json
 import logging
@@ -24,20 +24,17 @@ import subprocess
 import sys
 import threading
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from json import JSONDecodeError
 from pathlib import Path
 from types import FrameType, ModuleType
-from typing import Annotated, Any, ClassVar, Literal, TypeAlias, assert_never, cast
-
-typer = cast(Any, importlib.import_module("typer"))
+from typing import Any, ClassVar, Literal, TypeAlias, assert_never, cast
 
 VERSION = "0.1.0"
-DEFAULT_MODE = "default"
 LOGGER = logging.getLogger("mkm")
 
 ModifierName: TypeAlias = Literal["cmd", "ctrl", "alt", "shift"]
-ActionKind: TypeAlias = Literal["command", "mode", "key", "text", "none"]
+ActionKind: TypeAlias = Literal["command", "key", "text", "none"]
 JsonValue: TypeAlias = (
     None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
 )
@@ -52,28 +49,10 @@ class RuntimeDependencyError(RuntimeError):
     pass
 
 
-def _casefold_set(values: Sequence[str], *, label: str) -> frozenset[str]:
-    result: set[str] = set()
-    for value in values:
-        if not value.strip():
-            raise ConfigError(f"{label} must contain non-empty strings")
-        result.add(value.casefold())
-    return frozenset(result)
-
-
 def _require_object(value: JsonValue, *, label: str) -> JsonObject:
     if not isinstance(value, dict):
         raise ConfigError(f"{label} must be an object")
     return cast(JsonObject, value)
-
-
-def _optional_object(value: JsonObject, key: str, *, label: str) -> JsonObject | None:
-    raw = value.get(key)
-    if raw is None:
-        return None
-    if not isinstance(raw, dict):
-        raise ConfigError(f"{label}.{key} must be an object")
-    return cast(JsonObject, raw)
 
 
 def _optional_sequence(value: JsonObject, key: str, *, label: str) -> list[JsonValue]:
@@ -413,9 +392,6 @@ class Action:
         ):
             return cls(kind="command", value=command[1], passthrough=passthrough)
 
-        if mode := _choose_first_string(raw, ("set_mode", "to_mode"), label=label):
-            return cls(kind="mode", value=mode[1], passthrough=passthrough)
-
         if key := _choose_first_string(raw, ("key", "send", "send_key"), label=label):
             return cls(kind="key", value=key[1], passthrough=passthrough)
 
@@ -450,7 +426,7 @@ class Action:
         label: str,
     ) -> Action:
         match kind:
-            case "command" | "mode" | "key" | "text":
+            case "command" | "key" | "text":
                 if not value:
                     raise ConfigError(f"{label}.value must be set for {kind!r} action")
                 return cls(
@@ -471,34 +447,8 @@ class Action:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Mode:
-    name: str
-    capture: bool = False
-    on_enter: Action = field(default_factory=lambda: Action.none(passthrough=True))
-
-    @classmethod
-    def from_raw(cls, name: str, raw: JsonValue, *, label: str) -> Mode:
-        if raw is None:
-            return cls(name=name)
-        mode = _require_object(raw, label=label)
-        capture = _optional_bool(mode, "capture", label=label, default=False)
-        if command := _choose_first_string(mode, ("on_enter", "command"), label=label):
-            on_enter = Action(kind="command", value=command[1], passthrough=True)
-        else:
-            on_enter = Action.none(passthrough=True)
-        return cls(name=name, capture=capture, on_enter=on_enter)
-
-    def to_json(self) -> JsonObject:
-        return {
-            "capture": self.capture,
-            "on_enter": self.on_enter.to_json(),
-        }
-
-
-@dataclass(frozen=True, kw_only=True)
 class Binding:
     chord: KeyChord
-    modes: frozenset[str]
     action: Action
     applications: Mapping[str, Action]
     repeat: bool = False
@@ -518,7 +468,6 @@ class Binding:
             raise ConfigError(f"{label}.keys array must contain only strings")
         chord = KeyChord.parse(cast(str | Sequence[str], keys_raw))
 
-        modes = cls._parse_modes(binding, label=label)
         repeat = _optional_bool(binding, "repeat", label=label, default=False)
         description = _optional_string(binding, "description", label=label) or ""
 
@@ -539,7 +488,6 @@ class Binding:
 
         return cls(
             chord=chord,
-            modes=modes,
             action=action,
             applications=applications,
             repeat=repeat,
@@ -560,37 +508,16 @@ class Binding:
         return self.action if self.action.kind != "none" else None
 
     def to_json(self) -> JsonObject:
-        modes = _json_string_list(sorted(self.modes))
         applications: JsonObject = {
             key: action.to_json() for key, action in sorted(self.applications.items())
         }
         return {
             "keys": str(self.chord),
-            "modes": modes,
             "action": self.action.to_json(),
             "applications": applications,
             "repeat": self.repeat,
             "description": self.description,
         }
-
-    @staticmethod
-    def _parse_modes(binding: JsonObject, *, label: str) -> frozenset[str]:
-        raw = binding.get("modes", binding.get("mode"))
-        if raw is None:
-            return frozenset({DEFAULT_MODE})
-        if isinstance(raw, str):
-            if not raw.strip():
-                raise ConfigError(f"{label}.mode must not be empty")
-            return frozenset({raw.strip()})
-        if isinstance(raw, list):
-            if not all(isinstance(item, str) for item in raw):
-                raise ConfigError(f"{label}.modes array must contain only strings")
-            raw_modes = cast(list[str], raw)
-            modes = frozenset(item.strip() for item in raw_modes if item.strip())
-            if not modes:
-                raise ConfigError(f"{label}.modes must not be empty")
-            return modes
-        raise ConfigError(f"{label}.mode must be a string or string array")
 
     @staticmethod
     def _parse_applications(binding: JsonObject, *, label: str) -> Mapping[str, Action]:
@@ -637,33 +564,22 @@ class FrontApp:
 
 @dataclass(frozen=True, kw_only=True)
 class Config:
-    modes: Mapping[str, Mode]
     bindings: tuple[Binding, ...]
-    blacklist: frozenset[str]
     shell: str | None
-    hotload: bool
     source_files: tuple[Path, ...]
 
     @property
     def uses_app_state(self) -> bool:
-        return bool(self.blacklist) or any(
-            binding.applications for binding in self.bindings
-        )
-
-    def mode(self, name: str) -> Mode:
-        if mode := self.modes.get(name):
-            return mode
-        raise ConfigError(f"unknown mode {name!r}")
+        return any(binding.applications for binding in self.bindings)
 
     def find_binding(
         self,
         *,
-        mode_name: str,
         key: str,
         modifiers: set[ModifierName],
     ) -> Binding | None:
         for binding in self.bindings:
-            if mode_name in binding.modes and KeyChord.matches(
+            if KeyChord.matches(
                 binding.chord,
                 key=key,
                 modifiers=modifiers,
@@ -672,17 +588,10 @@ class Config:
         return None
 
     def to_json(self) -> JsonObject:
-        blacklist = _json_string_list(sorted(self.blacklist))
-        modes: JsonObject = {
-            name: mode.to_json() for name, mode in sorted(self.modes.items())
-        }
         bindings: list[JsonValue] = [binding.to_json() for binding in self.bindings]
         source_files = _json_string_list([str(path) for path in self.source_files])
         return {
-            "hotload": self.hotload,
             "shell": self.shell,
-            "blacklist": blacklist,
-            "modes": modes,
             "bindings": bindings,
             "source_files": source_files,
         }
@@ -746,71 +655,18 @@ class ConfigLoader:
     @classmethod
     def _parse(cls, loaded: RawConfig) -> Config:
         data = loaded.data
-        modes = cls._parse_modes(_optional_object(data, "modes", label="config"))
         bindings = tuple(
             Binding.from_raw(raw, index=index)
             for index, raw in enumerate(
                 _optional_sequence(data, "bindings", label="config")
             )
         )
-        cls._validate_modes(modes, bindings)
-        blacklist = cls._parse_blacklist(data)
         shell = _optional_string(data, "shell", label="config")
-        hotload = _optional_bool(data, "hotload", label="config", default=True)
         return Config(
-            modes=modes,
             bindings=bindings,
-            blacklist=blacklist,
             shell=shell,
-            hotload=hotload,
             source_files=loaded.files,
         )
-
-    @classmethod
-    def _parse_modes(cls, raw_modes: JsonObject | None) -> Mapping[str, Mode]:
-        modes: dict[str, Mode] = {DEFAULT_MODE: Mode(name=DEFAULT_MODE)}
-        if raw_modes is None:
-            return modes
-        for mode_name, raw_mode in raw_modes.items():
-            if not mode_name.strip():
-                raise ConfigError("mode names must not be empty")
-            modes[mode_name] = Mode.from_raw(
-                mode_name,
-                raw_mode,
-                label=f"modes.{mode_name}",
-            )
-        return modes
-
-    @staticmethod
-    def _parse_blacklist(data: JsonObject) -> frozenset[str]:
-        raw = data.get("blacklist")
-        if raw is None:
-            return frozenset()
-        if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
-            raise ConfigError("config.blacklist must be an array of strings")
-        return _casefold_set(cast(list[str], raw), label="config.blacklist")
-
-    @staticmethod
-    def _validate_modes(
-        modes: Mapping[str, Mode], bindings: tuple[Binding, ...]
-    ) -> None:
-        for binding in bindings:
-            for mode_name in binding.modes:
-                if mode_name not in modes:
-                    raise ConfigError(
-                        f"binding {binding.chord} references unknown mode {mode_name!r}",
-                    )
-            if binding.action.kind == "mode" and binding.action.value not in modes:
-                raise ConfigError(
-                    f"binding {binding.chord} switches to unknown mode "
-                    f"{binding.action.value!r}",
-                )
-            for app_action in binding.applications.values():
-                if app_action.kind == "mode" and app_action.value not in modes:
-                    raise ConfigError(
-                        f"binding {binding.chord} switches to unknown mode "
-                        f"{app_action.value!r}",
-                    )
 
     @classmethod
     def _includes(cls, data: JsonObject, *, base: Path) -> tuple[Path, ...]:
@@ -837,23 +693,11 @@ class ConfigLoader:
             if key in {"include", "load"}:
                 continue
             match key:
-                case "modes":
-                    merged[key] = cls._merge_dicts(
-                        merged.get(key), value, label="modes"
-                    )
-                case "bindings" | "blacklist":
+                case "bindings":
                     merged[key] = cls._append_lists(merged.get(key), value, label=key)
                 case _:
                     merged[key] = value
         return merged
-
-    @staticmethod
-    def _merge_dicts(base: JsonValue, overlay: JsonValue, *, label: str) -> JsonObject:
-        result: JsonObject = {}
-        if base is not None:
-            result.update(_require_object(base, label=label))
-        result.update(_require_object(overlay, label=label))
-        return result
 
     @staticmethod
     def _append_lists(
@@ -873,13 +717,11 @@ class ConfigLoader:
 @dataclass(frozen=True, kw_only=True)
 class TriggerContext:
     chord: str
-    mode: str
     app: FrontApp
 
     def environment(self) -> dict[str, str]:
         return {
             "MKM_CHORD": self.chord,
-            "MKM_MODE": self.mode,
             "MKM_APP": self.app.name,
             "MKM_APP_BUNDLE": self.app.bundle,
         }
@@ -970,7 +812,7 @@ class ActionDispatcher:
                 self._synth().tap_chord(action.value)
             case "text":
                 self._synth().type_text(action.value)
-            case "mode" | "none":
+            case "none":
                 return
             case _ as unreachable:  # pyright: ignore[reportUnnecessaryComparison]
                 assert_never(unreachable)
@@ -1074,25 +916,6 @@ class ActiveApplicationProvider:
 
 
 @dataclass(frozen=True, kw_only=True)
-class FileSnapshot:
-    mtimes: Mapping[Path, int | None]
-
-    @classmethod
-    def capture(cls, paths: Sequence[Path]) -> FileSnapshot:
-        return cls(mtimes={path: cls._mtime(path) for path in paths})
-
-    def changed(self) -> bool:
-        return any(self._mtime(path) != mtime for path, mtime in self.mtimes.items())
-
-    @staticmethod
-    def _mtime(path: Path) -> int | None:
-        try:
-            return path.stat().st_mtime_ns
-        except OSError:
-            return None
-
-
-@dataclass(frozen=True, kw_only=True)
 class PidFile:
     path: Path
 
@@ -1145,30 +968,23 @@ class PidFile:
 
 
 class MkmDaemon:
-    LOOP_SECONDS: ClassVar[float] = 0.2
-
-    def __init__(self, *, config_path: Path, no_hotload: bool) -> None:
+    def __init__(self, *, config_path: Path) -> None:
         self._config_path = config_path
-        self._no_hotload = no_hotload
         self._lock = threading.RLock()
         self._config = ConfigLoader.load(config_path)
-        self._current_mode = DEFAULT_MODE
         self._pressed_modifiers: set[ModifierName] = set()
         self._pressed_keys: set[str] = set()
         self._suppressed_releases: set[str] = set()
         self._consume_current_event = False
-        self._reload_requested = threading.Event()
         self._stop_requested = threading.Event()
         self._dispatcher = ActionDispatcher()
         self._apps = ActiveApplicationProvider()
-        self._snapshot = FileSnapshot.capture(self._config.source_files)
 
     def run(self) -> int:
         keyboard = _import_keyboard()
         self._dispatcher.start()
         self._apps.start(enabled=self._config.uses_app_state)
         self._install_signal_handlers()
-        self._enter_mode(DEFAULT_MODE, app=self._apps.current())
         listener = keyboard.Listener(
             on_press=self._on_press,
             on_release=self._on_release,
@@ -1179,9 +995,8 @@ class MkmDaemon:
         listener.wait()
         LOGGER.info("mkm listening with %d bindings", len(self._config.bindings))
         try:
-            while not self._stop_requested.is_set() and listener.running:
-                self._maybe_reload()
-                self._stop_requested.wait(self.LOOP_SECONDS)
+            while listener.running and not self._stop_requested.wait():
+                pass
         except KeyboardInterrupt:
             LOGGER.info("stopping after keyboard interrupt")
         finally:
@@ -1235,29 +1050,23 @@ class MkmDaemon:
 
     def _handle_key_press(self, key_name: str, *, repeated: bool) -> bool:
         config = self._config
-        mode = config.mode(self._current_mode)
         front_app = self._apps.current() if config.uses_app_state else FrontApp()
 
-        if self._is_blacklisted(config, front_app):
-            return False
-
         binding = config.find_binding(
-            mode_name=self._current_mode,
             key=key_name,
             modifiers=self._pressed_modifiers,
         )
         if binding is None:
-            return mode.capture
+            return False
 
         action = binding.resolve(front_app)
         if action is None:
-            return mode.capture
+            return False
         if repeated and not binding.repeat:
             return not action.passthrough
 
         context = TriggerContext(
             chord=str(binding.chord),
-            mode=self._current_mode,
             app=front_app,
         )
         self._perform(action, context=context)
@@ -1265,8 +1074,6 @@ class MkmDaemon:
 
     def _perform(self, action: Action, *, context: TriggerContext) -> None:
         match action.kind:
-            case "mode":
-                self._enter_mode(action.value, app=context.app)
             case "command" | "key" | "text":
                 self._dispatcher.enqueue(
                     action, context=context, shell=self._config.shell
@@ -1276,41 +1083,15 @@ class MkmDaemon:
             case _ as unreachable:  # pyright: ignore[reportUnnecessaryComparison]
                 assert_never(unreachable)
 
-    def _enter_mode(self, mode_name: str, *, app: FrontApp) -> None:
-        self._config.mode(mode_name)
-        self._current_mode = mode_name
-        mode = self._config.mode(mode_name)
-        LOGGER.debug("entered mode %s", mode_name)
-        if mode.on_enter.kind == "command":
-            self._dispatcher.enqueue(
-                mode.on_enter,
-                context=TriggerContext(chord="", mode=mode_name, app=app),
-                shell=self._config.shell,
-            )
-
-    def _maybe_reload(self) -> None:
-        if self._reload_requested.is_set():
-            self._reload_requested.clear()
-            self._reload_config(reason="signal")
-            return
-
-        hotload = self._config.hotload and not self._no_hotload
-        if hotload and self._snapshot.changed():
-            self._reload_config(reason="file change")
-
     def _reload_config(self, *, reason: str) -> None:
         try:
             config = ConfigLoader.load(self._config_path)
         except ConfigError:
             LOGGER.exception("keeping old config after failed reload")
-            self._snapshot = FileSnapshot.capture(self._config.source_files)
             return
 
         with self._lock:
             self._config = config
-            if self._current_mode not in self._config.modes:
-                self._current_mode = DEFAULT_MODE
-            self._snapshot = FileSnapshot.capture(config.source_files)
         self._apps.start(enabled=config.uses_app_state)
         LOGGER.info(
             "reloaded config after %s: %d bindings", reason, len(config.bindings)
@@ -1318,7 +1099,7 @@ class MkmDaemon:
 
     def _install_signal_handlers(self) -> None:
         def reload_handler(_signum: int, _frame: FrameType | None) -> None:
-            self._reload_requested.set()
+            self._reload_config(reason="signal")
 
         def stop_handler(_signum: int, _frame: FrameType | None) -> None:
             self._stop_requested.set()
@@ -1326,12 +1107,6 @@ class MkmDaemon:
         signal.signal(signal.SIGHUP, reload_handler)
         signal.signal(signal.SIGTERM, stop_handler)
         signal.signal(signal.SIGINT, stop_handler)
-
-    @staticmethod
-    def _is_blacklisted(config: Config, front_app: FrontApp) -> bool:
-        return any(
-            candidate in config.blacklist for candidate in front_app.match_keys()
-        )
 
 
 class Observer:
@@ -1406,9 +1181,7 @@ def _print_config_summary(config: Config, *, config_path: Path) -> None:
     app_state = "yes" if config.uses_app_state else "no"
     print(f"config: {config_path}")
     print(f"sources: {source_count}")
-    print(f"modes: {len(config.modes)}")
     print(f"bindings: {len(config.bindings)}")
-    print(f"blacklist entries: {len(config.blacklist)}")
     print(f"uses active app: {app_state}")
 
 
@@ -1421,7 +1194,6 @@ class Args:
     config: Path | None = None
     observe: bool = False
     reload: bool = False
-    no_hotload: bool = False
     key: str | None = None
     text: str | None = None
     validate: bool = False
@@ -1472,7 +1244,7 @@ class Args:
         pid_file.ensure_available()
         pid_file.write()
         try:
-            return MkmDaemon(config_path=config_path, no_hotload=self.no_hotload).run()
+            return MkmDaemon(config_path=config_path).run()
         finally:
             pid_file.remove_if_current()
 
@@ -1484,72 +1256,69 @@ class Args:
         )
 
 
-def cli(
-    *,
-    config: Annotated[
-        Path | None,
-        typer.Option("--config", "-c", help="Path to mkm JSON config."),
-    ] = None,
-    observe: Annotated[
-        bool,
-        typer.Option(
-            "--observe", "-o", help="Print incoming key events and exit on Ctrl+C."
-        ),
-    ] = False,
-    reload: Annotated[
-        bool,
-        typer.Option(
-            "--reload", "-r", help="Signal the running daemon to reload config."
-        ),
-    ] = False,
-    no_hotload: Annotated[
-        bool,
-        typer.Option("--no-hotload", "-h", help="Disable config file hotloading."),
-    ] = False,
-    key: Annotated[
-        str | None,
-        typer.Option("--key", "-k", help="Synthesize one key chord and exit."),
-    ] = None,
-    text: Annotated[
-        str | None,
-        typer.Option("--text", "-t", help="Synthesize text and exit."),
-    ] = None,
-    validate: Annotated[
-        bool,
-        typer.Option("--validate", help="Validate config and exit."),
-    ] = False,
-    dump_config: Annotated[
-        bool,
-        typer.Option("--dump-config", help="Print normalized config JSON and exit."),
-    ] = False,
-    pid_file: Annotated[
-        Path | None,
-        typer.Option("--pid-file", help="Override pid file path."),
-    ] = None,
-    verbose: Annotated[
-        bool,
-        typer.Option("--verbose", "-V", help="Enable debug logging."),
-    ] = False,
-    version: Annotated[
-        bool,
-        typer.Option("--version", "-v", help="Print version and exit."),
-    ] = False,
-) -> None:
-    args = Args(
-        config=config,
-        observe=observe,
-        reload=reload,
-        no_hotload=no_hotload,
-        key=key,
-        text=text,
-        validate=validate,
-        dump_config=dump_config,
-        pid_file=pid_file,
-        verbose=verbose,
-        version=version,
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="mkm.py",
+        description="macOS hotkey daemon with JSON configuration.",
+        add_help=False,
     )
-    raise typer.Exit(args.main())
+    parser.add_argument("--help", action="help", help="Show this message and exit.")
+    parser.add_argument("--config", "-c", type=Path, help="Path to mkm JSON config.")
+    parser.add_argument(
+        "--observe",
+        "-o",
+        action="store_true",
+        help="Print incoming key events and exit on Ctrl+C.",
+    )
+    parser.add_argument(
+        "--reload",
+        "-r",
+        action="store_true",
+        help="Signal the running daemon to reload config.",
+    )
+    parser.add_argument(
+        "--key",
+        "-k",
+        help="Synthesize one key chord and exit.",
+    )
+    parser.add_argument("--text", "-t", help="Synthesize text and exit.")
+    parser.add_argument(
+        "--validate",
+        action="store_true",
+        help="Validate config and exit.",
+    )
+    parser.add_argument(
+        "--dump-config",
+        action="store_true",
+        help="Print normalized config JSON and exit.",
+    )
+    parser.add_argument("--pid-file", type=Path, help="Override pid file path.")
+    parser.add_argument(
+        "--verbose",
+        "-V",
+        action="store_true",
+        help="Enable debug logging.",
+    )
+    parser.add_argument("--version", "-v", action="store_true", help="Print version.")
+    return parser
+
+
+def cli(argv: Sequence[str] | None = None) -> int:
+    namespace = _build_parser().parse_args(argv)
+    args = Args(
+        config=cast(Path | None, namespace.config),
+        observe=cast(bool, namespace.observe),
+        reload=cast(bool, namespace.reload),
+        key=cast(str | None, namespace.key),
+        text=cast(str | None, namespace.text),
+        validate=cast(bool, namespace.validate),
+        dump_config=cast(bool, namespace.dump_config),
+        pid_file=cast(Path | None, namespace.pid_file),
+        verbose=cast(bool, namespace.verbose),
+        version=cast(bool, namespace.version),
+    )
+    return args.main()
 
 
 if __name__ == "__main__":
-    typer.run(cli)
+    sys.exit(cli())

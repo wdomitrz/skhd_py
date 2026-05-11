@@ -3,23 +3,23 @@ MKM
 
 `mkm` is a skhd-inspired macOS hotkey daemon written in Python 3. It uses JSON
 configuration instead of skhd's DSL and loads `pynput` only for runtime keyboard
-monitoring/synthesis.
+monitoring/synthesis. Bindings are global, with optional per-application
+overrides; unbound keys always pass through to the active app.
 
 Features implemented:
 
 - global hotkeys with skhd-style key strings such as `cmd + shift - return`
 - passthrough hotkeys via `"passthrough": true`
-- modal keymaps, including capture modes and `on_enter` commands
-- application-specific actions and application blacklist
-- hotload of config and manual reload with `--reload`
-- shell command, mode switch, synthetic key, and synthetic text actions
+- application-specific actions
+- manual config reload with `--reload`
+- shell command, synthetic key, and synthetic text actions
 - observe mode, one-shot key synthesis, and one-shot text synthesis
 - pid file guard at `/tmp/mkm_$USER.pid`
 
 Runtime dependencies:
 
 ```sh
-python3 -m pip install typer pynput
+python3 -m pip install pynput
 ```
 
 On macOS, `pynput` needs Accessibility permission. Secure Keyboard Entry must be
@@ -54,33 +54,24 @@ See `mkm.example.json` for a complete example. A minimal config:
     {
       "keys": "cmd - return",
       "command": "open -na /Applications/Terminal.app"
-    },
-    {
-      "keys": "cmd - x",
-      "set_mode": "launcher"
     }
-  ],
-  "modes": {
-    "launcher": {
-      "capture": true,
-      "on_enter": "echo launcher"
-    }
-  }
+  ]
 }
 ```
 
 Bindings accept these action fields:
 
 - `"command": "shell command"`
-- `"set_mode": "mode-name"`
 - `"key": "cmd-c"`
 - `"text": "literal text"`
-- `"applications": {"App Name": "command", "*": {"set_mode": "default"}}`
+- `"applications": {"App Name": "command", "*": {"key": "cmd-c"}}`
 
 Use `"~"`, `null`, or `{"unbound": true}` in an application map to pass the
 key through for that app. Include other files with `"include": "other.json"` or
 `"include": ["base.json", "local.json"]`; relative includes are resolved from
 the file that declared them.
+
+There are no modes, capture layers, blacklist, or hotload config flag.
 
 Key Syntax
 ----------

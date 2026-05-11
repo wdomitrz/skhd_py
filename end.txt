@@ -2,7 +2,7 @@
 
   Key files:
 
-  - mkm.py:151: single-file daemon with JSON config, hotkeys, modes, passthrough, app-specific bindings, blacklist, hotload/reload, observe mode, key/text synthesis, pid file guard.
+  - mkm.py:151: single-file daemon with JSON config, hotkeys, passthrough, app-specific bindings, manual reload, observe mode, key/text synthesis, pid file guard. There are no modes, capture layers, blacklist, or hotload config flag.
   - mkm.example.json:1: working sample config.
   - README.md:1: usage and config docs.
   - STATUS.md:1: handoff/validation notes.
@@ -14,9 +14,8 @@
   - ./mkm.py --validate --config mkm.example.json
   - ./mkm.py --help
   - ./mkm.py --version
-  - parser/action smoke test
+  - ./mkm.py --validate --config mkm.m3.json
   - python3 -m compileall mkm.py
 
   One limitation: I could not live-test the macOS event tap here because this environment does not have the macOS Accessibility runtime/pynput backend available. The pynput
   dependency is lazy-loaded, and mkm.py also falls back to the local pynput/lib checkout when a normal install is absent.
-

@@ -1,0 +1,34 @@
+{
+  "bindings": [
+    {
+      "command": "~/Documents/m3wm/m3.py move right",
+      "keys": "cmd + shift - l"
+    },
+    {
+      "keys": "cmd + shift - return",
+      "command": "open -na /Applications/kitty.app"
+    },
+    {
+      "keys": "ctrl + alt - h",
+      "passthrough": true,
+      "command": "say hotkey"
+    },
+    {
+      "keys": "cmd - n",
+      "applications": {
+        "kitty": "echo hello kitty",
+        "qutebrowser": "echo hello qutebrowser",
+        "terminal": "~",
+        "*": "echo hello everyone"
+      }
+    },
+    {
+      "keys": "cmd + alt - v",
+      "text": "typed by mkm"
+    },
+    {
+      "keys": "cmd + alt - c",
+      "key": "cmd-c"
+    }
+  ]
+}
